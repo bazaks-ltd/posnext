@@ -60,12 +60,23 @@ export const searchCachedItems = async (searchTerm, limit = 50) => {
 
 		const term = searchTerm.toLowerCase().trim();
 		const searchWords = term.split(/\s+/).filter(Boolean);
-		const allItems = await db.items.limit(limit * 10).toArray();
+		const allItems = await db.items.toArray();
 
 		// Filter and score items
 		const results = allItems
 			.map((item) => {
-				const searchable = `${item.item_code || ""} ${item.item_name || ""} ${item.description || ""}`.toLowerCase();
+				const searchable = [
+					item.item_code,
+					item.item_name,
+					item.description,
+					item.composition_text,
+					item.generic_name,
+					item.dosage_form,
+					item.brand,
+					item.category,
+					item.laboratory,
+					item.default_item_manufacturer,
+				].filter(Boolean).join(" ").toLowerCase();
 
 				// Word-order independent: all words must appear somewhere
 				if (!searchWords.every(word => searchable.includes(word))) return null;
@@ -74,8 +85,10 @@ export const searchCachedItems = async (searchTerm, limit = 50) => {
 				let score = 0;
 				if (item.item_name?.toLowerCase() === term) score = 1000;
 				else if (item.item_code?.toLowerCase() === term) score = 900;
+				else if (item.composition_text?.toLowerCase() === term) score = 800;
 				else if (item.item_name?.toLowerCase().startsWith(term)) score = 500;
 				else if (item.item_code?.toLowerCase().startsWith(term)) score = 400;
+				else if (item.composition_text?.toLowerCase().startsWith(term)) score = 300;
 				else score = 100;
 
 				return { item, score };

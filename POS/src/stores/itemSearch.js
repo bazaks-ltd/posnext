@@ -487,6 +487,13 @@ export const useItemSearchStore = defineStore("itemSearch", () => {
 						compareResult = groupA.localeCompare(groupB)
 						break
 
+					case 'composition':
+						// Sort by composition/generic text alphabetically
+						const compositionA = (a.composition_text || a.generic_name || '').toLowerCase()
+						const compositionB = (b.composition_text || b.generic_name || '').toLowerCase()
+						compareResult = compositionA.localeCompare(compositionB)
+						break
+
 					case 'price':
 						// Sort by price_list_rate (standard selling rate)
 						compareResult = (a.price_list_rate ?? 0) - (b.price_list_rate ?? 0)

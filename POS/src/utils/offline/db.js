@@ -42,7 +42,7 @@ const CURRENT_SCHEMA = {
 	invoice_queue: "++id, timestamp, synced",
 
 	// Items cache with searchable fields
-	items: "&item_code, item_name, item_group, *barcodes",
+	items: "&item_code, item_name, item_group, composition_text, *barcodes",
 
 	// Customers cache
 	customers: "&name, customer_name, mobile_no, email_id",

@@ -516,7 +516,8 @@ async function searchCachedItems(searchTerm = "", limit = 50) {
 		const term = searchTerm.toLowerCase().trim()
 		const searchWords = term.split(/\s+/).filter(Boolean)
 
-		// Optimize: Use indexes for single-word searches
+		// Barcode is exact and should short-circuit; medicine searches need full ranking
+		// so composition matches are not hidden behind name/code prefix matches.
 		if (searchWords.length === 1) {
 			// Try barcode index first (most specific)
 			const barcodeResults = await db.table("items")
@@ -532,45 +533,27 @@ async function searchCachedItems(searchTerm = "", limit = 50) {
 				return barcodeResults
 			}
 
-			// Try item_code index (second most specific)
-			const codeResults = await db.table("items")
-				.where("item_code")
-				.startsWithIgnoreCase(term)
-				.filter(item => !item.disabled)
-				.limit(limit)
-				.toArray()
-
-			if (codeResults.length > 0) {
-				cacheQueryResult(cacheKey, codeResults)
-				recordMetric('searchCachedItems', performance.now() - startTime, false)
-				return codeResults
-			}
-
-			// Try item_name index
-			const nameResults = await db.table("items")
-				.where("item_name")
-				.startsWithIgnoreCase(term)
-				.filter(item => !item.disabled)
-				.limit(limit)
-				.toArray()
-
-			if (nameResults.length > 0) {
-				cacheQueryResult(cacheKey, nameResults)
-				recordMetric('searchCachedItems', performance.now() - startTime, false)
-				return nameResults
-			}
 		}
 
-		// Fallback: Multi-word or complex search
-		// Fetch larger sample and filter in memory (trade memory for speed)
+		// Fallback: Multi-word or complex search across pharmacy fields.
 		const allItems = await db.table("items")
 			.filter(item => !item.disabled)
-			.limit(limit * 10)
 			.toArray()
 
 		const results = allItems
 			.map(item => {
-				const searchable = `${item.item_code || ""} ${item.item_name || ""} ${item.description || ""}`.toLowerCase()
+				const searchable = [
+					item.item_code,
+					item.item_name,
+					item.description,
+					item.composition_text,
+					item.generic_name,
+					item.dosage_form,
+					item.brand,
+					item.category,
+					item.laboratory,
+					item.default_item_manufacturer,
+				].filter(Boolean).join(" ").toLowerCase()
 
 				// All words must match
 				if (!searchWords.every(word => searchable.includes(word))) {
@@ -581,8 +564,10 @@ async function searchCachedItems(searchTerm = "", limit = 50) {
 				let score = 100
 				if (item.item_name?.toLowerCase() === term) score = 1000
 				else if (item.item_code?.toLowerCase() === term) score = 900
+				else if (item.composition_text?.toLowerCase() === term) score = 800
 				else if (item.item_name?.toLowerCase().startsWith(term)) score = 500
 				else if (item.item_code?.toLowerCase().startsWith(term)) score = 400
+				else if (item.composition_text?.toLowerCase().startsWith(term)) score = 300
 
 				return { item, score }
 			})

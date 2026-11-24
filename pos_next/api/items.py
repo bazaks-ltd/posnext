@@ -27,12 +27,67 @@ ITEM_RESULT_FIELDS = [
 	"has_serial_no",
 	"item_group",
 	"brand",
+	"dosage_form",
+	"category",
+	"laboratory",
+	"default_item_manufacturer",
+	"has_expiry_date",
+	"shelf_life_in_days",
+	"safety_stock",
 	"has_variants",
-	"custom_company",
 	"disabled",
 ]
 
 ITEM_RESULT_COLUMNS = ",\n\t".join(ITEM_RESULT_FIELDS)
+
+
+def _get_item_composition_map(item_codes):
+	"""Return item_code -> unique composition names from Item Composition."""
+	if not item_codes:
+		return {}
+
+	rows = frappe.db.sql(
+		"""
+		SELECT parent, composition
+		FROM `tabItem Composition`
+		WHERE parent IN %s
+		AND IFNULL(composition, '') != ''
+		ORDER BY parent, idx
+		""",
+		[list(dict.fromkeys(item_codes))],
+		as_dict=1,
+	)
+
+	composition_map = defaultdict(list)
+	seen = defaultdict(set)
+	for row in rows:
+		composition = (row.get("composition") or "").strip()
+		key = composition.lower()
+		if composition and key not in seen[row["parent"]]:
+			composition_map[row["parent"]].append(composition)
+			seen[row["parent"]].add(key)
+
+	return composition_map
+
+
+def _apply_item_compositions(items, item_code_field="item_code"):
+	"""Add composition arrays and readable text to POS item dicts."""
+	composition_map = _get_item_composition_map(
+		[item.get(item_code_field) for item in items if item.get(item_code_field)]
+	)
+
+	for item in items:
+		compositions = composition_map.get(item.get(item_code_field), [])
+		item["composition"] = compositions
+		item["composition_text"] = ", ".join(compositions)
+		item["generic_name"] = item["composition_text"]
+
+	return items
+
+
+def _has_item_custom_company_field():
+	"""Return true when the optional POS company field is installed on Item."""
+	return bool(frappe.db.has_column("Item", "custom_company"))
 
 
 def get_stock_availability(item_code, warehouse):
@@ -353,10 +408,26 @@ def get_item_detail(item, doc=None, warehouse=None, price_list=None, company=Non
 	res["batch_no_data"] = batch_no_data
 	res["serial_no_data"] = serial_no_data
 
-	# Add item_group and brand for offer eligibility checking
-	item_group, brand = frappe.db.get_value("Item", item_code, ["item_group", "brand"])
-	res["item_group"] = item_group
-	res["brand"] = brand
+	# Add item and pharmacy fields for offer eligibility and POS display.
+	item_meta = frappe.db.get_value(
+		"Item",
+		item_code,
+		[
+			"item_group",
+			"brand",
+			"dosage_form",
+			"category",
+			"laboratory",
+			"default_item_manufacturer",
+			"has_expiry_date",
+			"shelf_life_in_days",
+			"safety_stock",
+		],
+		as_dict=1,
+	)
+	for field, value in (item_meta or {}).items():
+		res[field] = value
+	_apply_item_compositions([res])
 
 	# Add UOMs data
 	uoms = frappe.get_all(
@@ -577,7 +648,7 @@ def get_item_variants(template_item, pos_profile):
 		variant_filters = {"variant_of": template_item, "disabled": 0, "is_sales_item": 1}
 
 		# Add company filter to show items for specific company + global items
-		if pos_profile_doc.company:
+		if pos_profile_doc.company and _has_item_custom_company_field():
 			variant_filters["ifnull(custom_company, '')"] = ["in", [pos_profile_doc.company, ""]]
 
 		variants = frappe.get_all(
@@ -593,7 +664,13 @@ def get_item_variants(template_item, pos_profile):
 				"has_serial_no",
 				"item_group",
 				"brand",
-				"custom_company",
+				"dosage_form",
+				"category",
+				"laboratory",
+				"default_item_manufacturer",
+				"has_expiry_date",
+				"shelf_life_in_days",
+				"safety_stock",
 			],
 		)
 
@@ -694,6 +771,7 @@ def get_item_variants(template_item, pos_profile):
 				[template_item], pos_profile_doc.company
 			).get(template_item, 0)
 		)
+		_apply_item_compositions(variants)
 
 		# Enrich each variant with attributes, price, stock, and UOMs
 		for variant in variants:
@@ -741,7 +819,7 @@ def _build_item_base_conditions(pos_profile_doc, item_group=None):
 	]
 	params = []
 
-	if pos_profile_doc.company:
+	if pos_profile_doc.company and _has_item_custom_company_field():
 		conditions.append("(IFNULL(custom_company, '') IN (%s, ''))")
 		params.append(pos_profile_doc.company)
 
@@ -970,7 +1048,7 @@ def get_items(pos_profile, search_term=None, item_group=None, start=0, limit=20)
 
 		# Add company filter - show items for specific company + global items (empty company)
 		# Global items (custom_company is empty) are available to all companies
-		if pos_profile_doc.company:
+		if pos_profile_doc.company and _has_item_custom_company_field():
 			filters["ifnull(custom_company, '')"] = ["in", [pos_profile_doc.company, ""]]
 
 		# Add item group filter:
@@ -996,11 +1074,33 @@ def get_items(pos_profile, search_term=None, item_group=None, start=0, limit=20)
 			# Fuzzy search: match if search term appears anywhere in item fields
 			conditions, params = _build_item_base_conditions(pos_profile_doc, item_group)
 
-			# Word-order independent: all words must appear somewhere
-			search_text = "CONCAT(COALESCE(name, ''), ' ', COALESCE(item_name, ''), ' ', COALESCE(description, ''))"
-			word_conditions = " AND ".join([f"{search_text} LIKE %s"] * len(search_words))
+			# Word-order independent: every word must appear in item text or composition.
+			search_text = (
+				"CONCAT("
+				"COALESCE(name, ''), ' ', "
+				"COALESCE(item_name, ''), ' ', "
+				"COALESCE(description, ''), ' ', "
+				"COALESCE(dosage_form, ''), ' ', "
+				"COALESCE(brand, ''), ' ', "
+				"COALESCE(category, ''), ' ', "
+				"COALESCE(laboratory, '')"
+				")"
+			)
+			composition_exists = """
+				EXISTS (
+					SELECT 1
+					FROM `tabItem Composition` ic
+					WHERE ic.parent = `tabItem`.name
+					AND ic.composition LIKE %s
+				)
+			"""
+			word_conditions = " AND ".join(
+				[f"({search_text} LIKE %s OR {composition_exists})"] * len(search_words)
+			)
 			conditions.append(f"({word_conditions})")
-			params.extend([f"%{word}%" for word in search_words])
+			for word in search_words:
+				pattern = f"%{word}%"
+				params.extend([pattern, pattern])
 
 			# Use parameterized queries - no need to escape, SQL handles it
 			prefix_pattern = f"{search_term}%"
@@ -1012,12 +1112,31 @@ def get_items(pos_profile, search_term=None, item_group=None, start=0, limit=20)
 				CASE
 					WHEN LOWER(item_name) = LOWER(%s) THEN 1000
 					WHEN LOWER(name) = LOWER(%s) THEN 900
+					WHEN EXISTS (
+						SELECT 1
+						FROM `tabItem Composition` ic_score_exact
+						WHERE ic_score_exact.parent = `tabItem`.name
+						AND LOWER(ic_score_exact.composition) = LOWER(%s)
+					) THEN 800
 					WHEN LOWER(item_name) LIKE LOWER(%s) THEN 500
 					WHEN LOWER(name) LIKE LOWER(%s) THEN 400
+					WHEN EXISTS (
+						SELECT 1
+						FROM `tabItem Composition` ic_score_prefix
+						WHERE ic_score_prefix.parent = `tabItem`.name
+						AND LOWER(ic_score_prefix.composition) LIKE LOWER(%s)
+					) THEN 300
 					ELSE 100
 				END
 			"""
-			score_params = [search_term, search_term, prefix_pattern, prefix_pattern]
+			score_params = [
+				search_term,
+				search_term,
+				search_term,
+				prefix_pattern,
+				prefix_pattern,
+				prefix_pattern,
+			]
 
 			query = f"""
 				SELECT {ITEM_RESULT_COLUMNS}
@@ -1046,14 +1165,22 @@ def get_items(pos_profile, search_term=None, item_group=None, start=0, limit=20)
 					"has_serial_no",
 					"item_group",
 					"brand",
+					"dosage_form",
+					"category",
+					"laboratory",
+					"default_item_manufacturer",
+					"has_expiry_date",
+					"shelf_life_in_days",
+					"safety_stock",
 					"has_variants",
-					"custom_company",
 					"disabled",
 				],
 				start=start,
 				page_length=limit,
 				order_by="item_name asc",
 			)
+
+		_apply_item_compositions(items)
 
 		# Prepare maps for enrichment
 		item_codes = [item["item_code"] for item in items]

@@ -23,6 +23,9 @@
 				<div class="flex-1">
 					<h3 class="text-sm font-semibold text-gray-900">{{ item.item_name }}</h3>
 					<p class="text-xs text-gray-600">{{ item.item_code }}</p>
+					<p v-if="compositionText" class="mt-0.5 text-xs font-medium text-emerald-700">
+						{{ compositionText }}
+					</p>
 				</div>
 			<!-- Show quantity info for batch items only -->
 			<div v-if="item?.has_batch_no" class="text-end">
@@ -305,6 +308,18 @@ const serialSearchQuery = ref("")
 const localQuantity = ref(props.quantity) // Editable requested quantity
 const selectedBatches = ref(new Map()) // Map of batch_no -> qty
 const allowNegativeStock = ref(false) // Will be loaded from settings
+
+const compositionText = computed(() => {
+	if (!props.item) {
+		return ""
+	}
+
+	if (Array.isArray(props.item.composition) && props.item.composition.length) {
+		return props.item.composition.filter(Boolean).join(", ")
+	}
+
+	return props.item.composition_text || props.item.generic_name || ""
+})
 
 // Load settings
 import { usePOSSettingsStore } from "@/stores/posSettings"

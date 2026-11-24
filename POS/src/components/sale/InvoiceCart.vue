@@ -496,6 +496,13 @@
 									</svg>
 								</button>
 							</div>
+							<p
+								v-if="getCompositionText(item)"
+								class="cart-composition mb-0.5 text-[10px] sm:text-xs font-medium leading-snug text-emerald-700"
+								:title="getCompositionText(item)"
+							>
+								{{ getCompositionText(item) }}
+							</p>
 
 							<!-- Single Row: Quantity, UOM, Price, Cost Center & Total -->
 							<div class="flex items-center justify-between gap-1.5">
@@ -1007,6 +1014,18 @@ function costCenterOptionsForItem(item) {
 
 function onCostCenterChange(item, costCenter) {
 	emit("update-cost-center", cartLineRef(item), costCenter || null)
+}
+
+function getCompositionText(item) {
+	if (!item) {
+		return ""
+	}
+
+	if (Array.isArray(item.composition) && item.composition.length) {
+		return item.composition.filter(Boolean).join(", ")
+	}
+
+	return item.composition_text || item.generic_name || ""
 }
 
 watch(
@@ -1707,5 +1726,13 @@ onBeforeUnmount(() => {
 <style scoped>
 .cart-cost-center-select {
 	font-weight: 700;
+}
+
+.cart-composition {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	word-break: break-word;
 }
 </style>

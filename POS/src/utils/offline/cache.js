@@ -224,20 +224,44 @@ export const searchCachedItems = async (searchTerm = "", limit = 50) => {
 			return await db.items.limit(limit).toArray()
 		}
 
-		const term = searchTerm.toLowerCase()
+		const term = searchTerm.toLowerCase().trim()
+		const searchWords = term.split(/\s+/).filter(Boolean)
+		const allItems = await db.items.toArray()
 
-		// Search by item code, name, or barcode
-		const results = await db.items
-			.where("item_code")
-			.startsWithIgnoreCase(term)
-			.or("item_name")
-			.startsWithIgnoreCase(term)
-			.or("barcodes")
-			.equals(term)
-			.limit(limit)
-			.toArray()
+		return allItems
+			.map((item) => {
+				const searchable = [
+					item.item_code,
+					item.item_name,
+					item.description,
+					item.composition_text,
+					item.generic_name,
+					item.dosage_form,
+					item.brand,
+					item.category,
+					item.laboratory,
+					item.default_item_manufacturer,
+					...(item.barcodes || []),
+				].filter(Boolean).join(" ").toLowerCase()
 
-		return results
+				if (!searchWords.every((word) => searchable.includes(word))) {
+					return null
+				}
+
+				let score = 100
+				if (item.item_name?.toLowerCase() === term) score = 1000
+				else if (item.item_code?.toLowerCase() === term) score = 900
+				else if (item.composition_text?.toLowerCase() === term) score = 800
+				else if (item.item_name?.toLowerCase().startsWith(term)) score = 500
+				else if (item.item_code?.toLowerCase().startsWith(term)) score = 400
+				else if (item.composition_text?.toLowerCase().startsWith(term)) score = 300
+
+				return { item, score }
+			})
+			.filter(Boolean)
+			.sort((a, b) => b.score - a.score)
+			.slice(0, limit)
+			.map(({ item }) => item)
 	} catch (error) {
 		console.error("Error searching cached items:", error)
 		return []

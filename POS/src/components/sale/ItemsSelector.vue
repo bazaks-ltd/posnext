@@ -358,13 +358,29 @@
 
 						<!-- Item Details -->
 						<div class="min-w-0">
-							<h3 class="text-[10px] sm:text-xs font-semibold text-gray-900 truncate mb-0.5 leading-tight">
+							<h3 class="text-[10px] sm:text-xs font-semibold text-gray-900 truncate mb-0.5 leading-tight" :title="item.item_name">
 								{{ item.item_name }}
 							</h3>
 							<p class="text-[9px] sm:text-[10px] text-gray-500 leading-tight">
 									<span class="font-semibold text-blue-600">{{ formatCurrency(item.rate || item.price_list_rate || 0) }}</span>
 									<span class="text-gray-400">/ {{ item.stock_uom || item.uom || __('Unit', null, 'UOM') }}</span>
 							</p>
+							<p
+								v-if="getCompositionText(item)"
+								class="pharmacy-composition mt-1 text-[9px] sm:text-[10px] leading-snug text-emerald-700"
+								:title="getCompositionText(item)"
+							>
+								{{ getCompositionText(item) }}
+							</p>
+							<div v-if="getPharmacyTags(item).length" class="mt-1 flex flex-wrap gap-1">
+								<span
+									v-for="tag in getPharmacyTags(item)"
+									:key="tag"
+									class="max-w-full truncate rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-[8px] sm:text-[9px] font-medium text-gray-600"
+								>
+									{{ tag }}
+								</span>
+							</div>
 						</div>
 					</div>
 				</div>
@@ -526,6 +542,22 @@
 							<td class="px-2 sm:px-3 py-2 max-w-[120px] sm:max-w-[180px] md:max-w-[200px]">
 								<div class="text-xs sm:text-sm font-medium text-gray-900 truncate" :title="item.item_name">
 									{{ item.item_name }}
+								</div>
+								<div
+									v-if="getCompositionText(item)"
+									class="pharmacy-composition text-[10px] sm:text-xs text-emerald-700 leading-snug"
+									:title="getCompositionText(item)"
+								>
+									{{ getCompositionText(item) }}
+								</div>
+								<div v-if="getPharmacyTags(item).length" class="mt-1 flex flex-wrap gap-1">
+									<span
+										v-for="tag in getPharmacyTags(item)"
+										:key="tag"
+										class="max-w-full truncate rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-[9px] font-medium text-gray-600"
+									>
+										{{ tag }}
+									</span>
 								</div>
 							</td>
 							<td class="hidden sm:table-cell px-2 sm:px-3 py-2 whitespace-nowrap sm:max-w-[150px]">
@@ -786,6 +818,31 @@ function getDisplayStock(item) {
 	return displayStock !== undefined ? displayStock : (item.actual_qty ?? item.stock_qty ?? 0)
 }
 
+function getCompositionText(item) {
+	if (!item) {
+		return ""
+	}
+
+	if (Array.isArray(item.composition) && item.composition.length) {
+		return item.composition.filter(Boolean).join(", ")
+	}
+
+	return item.composition_text || item.generic_name || ""
+}
+
+function getPharmacyTags(item) {
+	if (!item) {
+		return []
+	}
+
+	const tags = []
+	if (item.dosage_form) tags.push(item.dosage_form)
+	if (item.has_batch_no) tags.push(__("Batch"))
+	if (item.has_expiry_date) tags.push(__("Expiry"))
+
+	return [...new Set(tags.filter(Boolean))]
+}
+
 // Local state
 const viewMode = ref("grid")
 const lastKeyTime = ref(0)
@@ -831,9 +888,9 @@ const totalPages = computed(() => {
 })
 
 const SEARCH_PLACEHOLDERS = Object.freeze({
-	auto: __("Auto-Add ON - Type or scan barcode"),
-	scanner: __("Scanner ON - Enable Auto for automatic addition"),
-	default: __("Search by item code, name or scan barcode"),
+	auto: __("Auto-Add ON - Search medicine, composition or barcode"),
+	scanner: __("Scanner ON - Search medicine or generic composition"),
+	default: __("Search medicine, generic composition, code or barcode"),
 })
 
 // Sort configuration
@@ -852,6 +909,11 @@ const SORT_OPTIONS = Object.freeze([
 		field: 'item_group',
 		label: __('Item Group'),
 		icon: 'M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10'
+	},
+	{
+		field: 'composition',
+		label: __('Composition'),
+		icon: 'M19.428 15.428a8 8 0 01-11.314 0l-2.542-2.542a2 2 0 010-2.828l4.486-4.486a2 2 0 012.828 0l2.542 2.542a8 8 0 010 11.314z'
 	},
 	{
 		field: 'price',
@@ -1428,5 +1490,13 @@ tbody tr {
 /* Remove will-change when not hovering to save resources */
 tbody tr:not(:hover):not(:active) {
 	will-change: auto;
+}
+
+.pharmacy-composition {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	word-break: break-word;
 }
 </style>

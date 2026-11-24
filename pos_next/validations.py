@@ -15,7 +15,7 @@ def validate_item(doc, method):
 	- Explicitly set custom_company to empty string for new global items
 	"""
 	# Only set custom_company for new items, don't modify existing items
-	if doc.is_new():
+	if doc.is_new() and frappe.db.has_column("Item", "custom_company"):
 		if not doc.get("custom_company"):
 			doc.custom_company = ""
 
@@ -44,7 +44,7 @@ def item_query(doctype, txt, searchfield, start, page_len, filters):
 
 	company = filters.get("company") if filters else None
 
-	if company:
+	if company and frappe.db.has_column("Item", "custom_company"):
 		# Show items for specific company + global items
 		conditions.append("(custom_company = %s OR custom_company IS NULL OR custom_company = '')")
 		values.append(company)
