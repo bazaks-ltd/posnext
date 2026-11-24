@@ -9,7 +9,7 @@ from frappe.utils import cint, flt
 
 
 class SalesByCostCenterReport:
-	"""Summary sales report: cost center (net / tax / grand) and modes of payment."""
+	"""Summary sales report: cost center (item subtotal / tax / grand) and modes of payment."""
 
 	def __init__(self, filters=None):
 		self.filters = frappe._dict(filters or {})
@@ -35,8 +35,8 @@ class SalesByCostCenterReport:
 				"width": 240,
 			},
 			{
-				"label": _("Net Total"),
-				"fieldname": "net_total",
+				"label": self._item_amount_label(),
+				"fieldname": self._item_amount_fieldname(),
 				"fieldtype": "Currency",
 				"options": self.currency,
 				"width": 120,
@@ -56,6 +56,15 @@ class SalesByCostCenterReport:
 				"width": 120,
 			},
 		]
+
+	def _item_amount_label(self):
+		return _("Net Total")
+
+	def _item_amount_fieldname(self):
+		return "net_total"
+
+	def _item_amount_expr(self):
+		return "sii.base_net_amount"
 
 	def _invoice_conditions(self):
 		conditions = [
@@ -108,12 +117,12 @@ class SalesByCostCenterReport:
 			END
 		"""
 
-	def _get_net_by_cost_center(self):
+	def _get_item_amount_by_cost_center(self):
 		return frappe.db.sql(
 			f"""
 			SELECT
 				{self._cost_center_expr()} AS entity,
-				SUM(sii.base_net_amount) AS net_total
+				SUM({self._item_amount_expr()}) AS {self._item_amount_fieldname()}
 			FROM `tabSales Invoice` si
 			INNER JOIN `tabSales Invoice Item` sii ON sii.parent = si.name
 			LEFT JOIN `tabItem Default` igd
@@ -200,26 +209,27 @@ class SalesByCostCenterReport:
 			as_dict=True,
 		)
 
-	def _merge_cost_center_rows(self, net_rows, tax_by_entity, grand_by_entity):
+	def _merge_cost_center_rows(self, item_amount_rows, tax_by_entity, grand_by_entity):
 		entities = set()
-		net_by_entity = {}
-		for row in net_rows:
+		item_amount_by_entity = {}
+		item_amount_fieldname = self._item_amount_fieldname()
+		for row in item_amount_rows:
 			entity = row.entity or _("Not Set")
 			entities.add(entity)
-			net_by_entity[entity] = flt(row.net_total)
+			item_amount_by_entity[entity] = flt(row.get(item_amount_fieldname))
 		entities.update(tax_by_entity.keys())
 		entities.update(grand_by_entity.keys())
 
 		rows = []
 		for entity in sorted(entities, key=lambda value: (value or "").lower()):
-			net_total = self._round_currency(net_by_entity.get(entity, 0))
+			item_amount = self._round_currency(item_amount_by_entity.get(entity, 0))
 			tax = self._round_currency(tax_by_entity.get(entity, 0))
 			grand_total = self._round_currency(grand_by_entity.get(entity, 0))
-			if net_total or tax or grand_total:
+			if item_amount or tax or grand_total:
 				rows.append(
 					{
 						"entity": entity,
-						"net_total": net_total,
+						item_amount_fieldname: item_amount,
 						"tax": tax,
 						"grand_total": grand_total,
 					}
@@ -228,16 +238,18 @@ class SalesByCostCenterReport:
 
 	def _build_data(self):
 		self.data = []
-		net_rows = self._get_net_by_cost_center()
+		item_amount_rows = self._get_item_amount_by_cost_center()
 		tax_by_entity = self._get_tax_by_cost_center()
 		grand_by_entity = self._get_grand_by_cost_center()
-		cost_center_rows = self._merge_cost_center_rows(net_rows, tax_by_entity, grand_by_entity)
+		cost_center_rows = self._merge_cost_center_rows(
+			item_amount_rows, tax_by_entity, grand_by_entity
+		)
 
 		self._append_section(_("Sales by Cost Center"), cost_center_rows, store_chart_rows=True)
 		payment_rows = [
 			{
 				"entity": row.entity or _("Not Set"),
-				"net_total": None,
+				self._item_amount_fieldname(): None,
 				"tax": None,
 				"grand_total": self._round_currency(row.grand_total),
 			}
@@ -265,8 +277,9 @@ class SalesByCostCenterReport:
 				sum(self._round_currency(r.get("grand_total", 0)) for r in rows)
 			)
 		else:
-			row["net_total"] = self._round_currency(
-				sum(self._round_currency(r.get("net_total", 0)) for r in rows)
+			item_amount_fieldname = self._item_amount_fieldname()
+			row[item_amount_fieldname] = self._round_currency(
+				sum(self._round_currency(r.get(item_amount_fieldname, 0)) for r in rows)
 			)
 			row["tax"] = self._round_currency(sum(self._round_currency(r.get("tax", 0)) for r in rows))
 			row["grand_total"] = self._round_currency(
@@ -301,6 +314,15 @@ class DailySalesByCostCenterReport(SalesByCostCenterReport):
 		self.to_date = getdate(self.filters.to_date)
 		if self.from_date > self.to_date:
 			frappe.throw(_("From Date cannot be after To Date"))
+
+	def _item_amount_label(self):
+		return _("Amount")
+
+	def _item_amount_fieldname(self):
+		return "amount"
+
+	def _item_amount_expr(self):
+		return "sii.base_amount"
 
 	def _extend_invoice_conditions(self, conditions):
 		conditions.append("si.posting_date BETWEEN %(from_date)s AND %(to_date)s")
